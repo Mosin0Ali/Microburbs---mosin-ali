@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Demographics Dashboard & Properties</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body {
+    font-family: Arial;
+    background:#121212;
+    color: #eee;
+    margin:0;
+    padding:20px;
+  }
+
+  .dashboard-container {
+    display:flex;
+    gap:20px;
+    width:100%;
+  }
+
+  /* Left panel: charts */
+  .left-panel {
+    flex:1;
+    overflow-y:auto;
+  }
+
+  .dropdown-container {
+    display:flex;
+    justify-content:center;
+    margin-bottom:20px;
+  }
+
+  .dropdown-box {
+    display:flex;
+    align-items:center;
+    background:#1e1e1e;
+    border-radius:12px;
+    box-shadow:0 4px 12px rgba(0,0,0,0.5);
+    padding:8px 12px;
+    max-width:300px;
+    width:100%;
+  }
+
+  .dropdown-box select {
+    border:none;
+    outline:none;
+    flex:1;
+    padding:8px;
+    font-size:14px;
+    border-radius:12px;
+    background:#1e1e1e;
+    color:#eee;
+  }
+
+  .chart-container {
+    width:90%;
+    max-width:500px;
+    margin:20px auto;
+    background:#1e1e1e;
+    padding:15px;
+    border-radius:12px;
+    box-shadow:0 0 15px rgba(0,0,0,0.5);
+  }
+
+  h2 {
+    text-align:center;
+    margin-bottom:15px;
+    font-size:18px;
+  }
+
+  #errorMessage{
+    text-align:center; 
+    color:#ff4d4f; 
+    margin-top:10px; 
+    display:none;
+  }
+
+  /* Right panel: properties */
+  .right-panel {
+    flex:1;
+    overflow-y:auto;
+    max-height:90vh;
+  }
+
+  .property-card {
+    border:1px solid #333;
+    padding:15px;
+    border-radius:10px;
+    margin-bottom:15px;
+    background:#1e1e1e;
+  }
+
+  .property-card h3 {
+    margin:0 0 10px 0;
+    color:#fff;
+  }
+
+  .property-card p {
+    margin:3px 0;
+    color:#ccc;
+    font-size:14px;
+  }
+
+</style>
+</head>
+<body>
+
+<div class="dashboard-container">
+
+  <!-- Left Panel -->
+  <div class="left-panel">
+    <div class="dropdown-container">
+      <div class="dropdown-box">
+        <select id="suburbDropdown">
+          <option value="--" selected>--select--</option>
+        </select>
+      </div>
+    </div>
+    <div id="errorMessage"></div>
+
+    <div class="chart-container">
+      <h2>Population Over Time</h2>
+      <canvas id="populationChart"></canvas>
+    </div>
+
+    <div class="chart-container">
+      <h2>Age Distribution by Gender</h2>
+      <canvas id="ageChart"></canvas>
+    </div>
+
+    <div class="chart-container">
+      <h2>Income Distribution</h2>
+      <canvas id="incomeChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Right Panel -->
+  <div class="right-panel">
+    <h2 style="text-align:center; color:#fff;">Properties for Sale</h2>
+    <div id="propertiesList" style="padding:10px;"></div>
+  </div>
+
+</div>
+
+<script>
+let populationChart, ageChart, incomeChart;
+
+// Load suburbs into dropdown
+function loadSuburbs() {
+    fetch("/api/suburbs")
+    .then(res => res.json())
+    .then(suburbs => {
+        const dropdown = document.getElementById("suburbDropdown");
+        const existingSuburbs = suburbs.results.map(s => s.area_name);
+
+        if (!existingSuburbs.includes("Belmont North")) {
+            const option = document.createElement("option");
+            option.value = "Belmont North";
+            option.textContent = "Belmont North";
+            option.selected = true;
+            dropdown.appendChild(option);
+        }
+
+        suburbs.results.forEach(sub => {
+            if (sub.area_name !== "Belmont North") {
+                const option = document.createElement("option");
+                option.value = sub.area_name;
+                option.textContent = sub.area_name;
+                dropdown.appendChild(option);
+            }
+        });
+
+        fetchData("Belmont North");
+        fetchProperties("Belmont North");
+    })
+    .catch(err => console.error(err));
+}
+
+// Fetch demographics data
+function fetchData(suburb) {
+    const errorDiv = document.getElementById("errorMessage");
+    errorDiv.style.display = "none";
+
+    fetch(`/api/demographics?suburb=${encodeURIComponent(suburb)}`)
+    .then(res => {
+        if (!res.ok) return res.json().then(err => {throw new Error(err.error || "Unknown error")});
+        return res.json();
+    })
+    .then(data => renderCharts(data))
+    .catch(err => {
+        console.error(err);
+        errorDiv.textContent = "Oops ! Only demo suburbs are allowed !";
+        errorDiv.style.display = "block";
+    });
+}
+
+// Render charts
+function renderCharts(data) {
+    const age_brackets = data.age_brackets.filter(a => a.gender==="females" || a.gender==="males");
+    const income = data.income;
+    const population = data.population;
+
+    // Population
+    const popCtx = document.getElementById('populationChart').getContext('2d');
+    const popLabels = population.map(p => new Date(p.date).getFullYear());
+    const popValues = population.map(p => p.value);
+    if(populationChart) populationChart.destroy();
+    populationChart = new Chart(popCtx, {
+        type:'line',
+        data:{ labels: popLabels, datasets:[{label:'Population', data:popValues, borderColor:'rgba(54,162,235,1)', backgroundColor:'rgba(54,162,235,0.3)', fill:true, tension:0.3}] },
+        options:{responsive:true, plugins:{legend:{labels:{color:'#eee'}}}, scales:{y:{beginAtZero:true,ticks:{color:'#eee'}}, x:{ticks:{color:'#eee'}}}}
+    });
+
+    // Age
+    const ageCtx = document.getElementById('ageChart').getContext('2d');
+    const ageLabels = [...new Set(age_brackets.map(a=>a.age))];
+    const femalesData = ageLabels.map(a => age_brackets.find(d=>d.age===a&&d.gender==='females')?.proportion||0);
+    const malesData = ageLabels.map(a => age_brackets.find(d=>d.age===a&&d.gender==='males')?.proportion||0);
+    if(ageChart) ageChart.destroy();
+    ageChart = new Chart(ageCtx, {
+        type:'bar',
+        data:{ labels:ageLabels, datasets:[{label:'Females', data:femalesData, backgroundColor:'rgba(255,99,132,0.6)'},{label:'Males', data:malesData, backgroundColor:'rgba(54,162,235,0.6)'}] },
+        options:{responsive:true, plugins:{legend:{labels:{color:'#eee'}}}, scales:{y:{beginAtZero:true, max:0.3,ticks:{color:'#eee'}}, x:{ticks:{color:'#eee'}}}}
+    });
+
+    // Income
+    const incomeCtx = document.getElementById('incomeChart').getContext('2d');
+    const incomeLabels = income.map(i => i.income_bracket);
+    const incomeValues = income.map(i => i.proportion);
+    if(incomeChart) incomeChart.destroy();
+    incomeChart = new Chart(incomeCtx, {
+        type:'pie',
+        data:{ labels:incomeLabels, datasets:[{data:incomeValues, backgroundColor:['#FF6384','#36A2EB','#FFCE56','#4BC0C0','#9966FF']}] },
+        options:{responsive:true, plugins:{legend:{labels:{color:'#eee'}}}}
+    });
+}
+
+// Fetch properties for sale
+function fetchProperties(suburb) {
+    const listDiv = document.getElementById("propertiesList");
+    listDiv.innerHTML = "<p>Loading...</p>";
+
+    fetch(`/api/properties?suburb=${encodeURIComponent(suburb)}`)
+    .then(res => res.text()) // get as plain text
+    .then(text => {
+        // Replace NaN with null
+        const fixedText = text.replace(/\bNaN\b/g, 'null');
+        return JSON.parse(fixedText);
+    })
+    .then(data => {
+        listDiv.innerHTML = "";
+        data.results.forEach(p => {
+            const attrs = p.attributes || {};
+            const bedrooms = (typeof attrs.bedrooms === 'number' && !isNaN(attrs.bedrooms)) ? attrs.bedrooms : 'N/A';
+            const bathrooms = (typeof attrs.bathrooms === 'number' && !isNaN(attrs.bathrooms)) ? attrs.bathrooms : 'N/A';
+            const landSize = (typeof attrs.land_size === 'number' && !isNaN(attrs.land_size)) ? attrs.land_size : attrs.land_size || 'N/A';
+            const fullDescription = attrs.description || 'No description available';
+            const shortDescription = fullDescription.length > 150 ? fullDescription.slice(0, 150) + '...' : fullDescription;
+
+            // Price formatting
+            const priceFormatted = p.price?.toLocaleString() || 'N/A';
+            const priceHTML = (p.price && p.price < 1000000) 
+                ? `<span style="color: #00ff00; font-weight:bold;">$${priceFormatted}</span>` 
+                : `$${priceFormatted}`;
+
+            const card = document.createElement("div");
+            card.className = "property-card";
+            card.innerHTML = `
+                <h3>${p.address.street}, ${p.address.sal}</h3>
+                <p>Price: ${priceHTML}</p>
+                <p>Bedrooms: ${bedrooms}, Bathrooms: ${bathrooms}</p>
+                <p>Land Size: ${landSize} m²</p>
+                <p class="desc-text" style="cursor:pointer;">${shortDescription}</p>
+            `;
+            listDiv.appendChild(card);
+
+            // Toggle full description
+            const descEl = card.querySelector(".desc-text");
+            let expanded = false;
+            descEl.addEventListener("click", () => {
+                descEl.textContent = expanded ? shortDescription : fullDescription;
+                expanded = !expanded;
+            });
+        });
+    })
+    .catch(err => {
+        console.error(err);
+        listDiv.innerHTML = "<p style='color:red'>Failed to load properties.</p>";
+    });
+}
+// Dropdown change
+document.getElementById("suburbDropdown").addEventListener("change", e=>{
+    const suburb = e.target.value;
+    if(suburb && suburb!=="--") {
+        fetchData(suburb);
+        fetchProperties(suburb);
+    }
+});
+
+// Initialize
+loadSuburbs();
+
+</script>
+
+</body>
+</html>
